@@ -24,6 +24,7 @@ from auth_manager import AuthManager
 from notebook_manager import NotebookLibrary
 from config import QUERY_INPUT_SELECTORS, RESPONSE_SELECTORS
 from browser_utils import BrowserFactory, StealthUtils
+from query_cache import QueryCache
 
 
 # Follow-up reminder (adapted from MCP server for stateless operation)
@@ -37,7 +38,7 @@ FOLLOW_UP_REMINDER = (
 )
 
 
-def ask_notebooklm(question: str, notebook_url: str, headless: bool = True) -> str:
+def ask_notebooklm(question: str, notebook_url: str, headless: bool = True, use_cache: bool = True) -> str:
     """
     Ask a question to NotebookLM
 
@@ -52,8 +53,27 @@ def ask_notebooklm(question: str, notebook_url: str, headless: bool = True) -> s
     auth = AuthManager()
 
     if not auth.is_authenticated():
-        print("[WARN] Not authenticated. Run: python auth_manager.py setup")
+        print("[ERROR] Not authenticated with Google NotebookLM.")
+        print()
+        print("To fix this, run the authentication setup:")
+        print("  python scripts/run.py auth_manager.py setup")
+        print()
+        print("This will open a browser window where you can log in to your")
+        print("Google account. Your session will be saved for future queries.")
+        print()
+        print("If you've previously authenticated and this error persists:")
+        print("  1. Your session may have expired (sessions last ~7 days)")
+        print("  2. Run: python scripts/run.py auth_manager.py validate")
+        print("  3. If invalid: python scripts/run.py auth_manager.py reauth")
         return None
+
+    # Check cache first
+    cache = QueryCache()
+    if use_cache:
+        cached = cache.get(question, notebook_url)
+        if cached:
+            print(f"[CACHE] Cache hit for question")
+            return cached + FOLLOW_UP_REMINDER
 
     print(f"[ASK] Asking: {question}")
     print(f"[NOTEBOOK] Notebook: {notebook_url}")
@@ -163,6 +183,10 @@ def ask_notebooklm(question: str, notebook_url: str, headless: bool = True) -> s
             return None
 
         print("      [OK] Got answer!")
+        # Cache the answer for future use
+        if use_cache:
+            cache.put(question, notebook_url, answer)
+            print("      [CACHE] Answer cached")
         # Add follow-up reminder to encourage Claude to ask more questions
         return answer + FOLLOW_UP_REMINDER
 
@@ -194,6 +218,7 @@ def main():
     parser.add_argument('--notebook-url', help='NotebookLM notebook URL')
     parser.add_argument('--notebook-id', help='Notebook ID from library')
     parser.add_argument('--show-browser', action='store_true', help='Show browser')
+    parser.add_argument('--no-cache', action='store_true', help='Skip cache, always query NotebookLM')
 
     args = parser.parse_args()
 
@@ -235,7 +260,8 @@ def main():
     answer = ask_notebooklm(
         question=args.question,
         notebook_url=notebook_url,
-        headless=not args.show_browser
+        headless=not args.show_browser,
+        use_cache=not args.no_cache
     )
 
     if answer:
